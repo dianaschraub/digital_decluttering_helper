@@ -1,3 +1,4 @@
+import { MAX_STOCK_MEASUREMENTS } from './stockHistory'
 // Gemeinsame Regeln für Bereiche und Ablageorte – genutzt von der App und der
 // Netlify-Funktion. Ohne DOM-Abhängigkeiten, damit beide Seiten sie importieren können.
 import { sanitizeDeviceStorage } from './deviceStorage'
@@ -138,7 +139,7 @@ export function sanitizeSettings(input: unknown): UserSettings {
           && typeof item.value === 'number' && Number.isFinite(item.value) && item.value >= 0
           && (item.sessionId === undefined || typeof item.sessionId === 'string') && (item.recordedAt === undefined || (typeof item.recordedAt === 'string' && Number.isFinite(Date.parse(item.recordedAt))))
           && ['count', 'MB', 'GB'].includes(item.unit) && (item.unit !== 'count' || Number.isInteger(item.value))
-      }).sort((a, b) => a.date.localeCompare(b.date)).slice(-100) : [],
+      }).sort((a, b) => a.date.localeCompare(b.date)).slice(-MAX_STOCK_MEASUREMENTS) : [],
     })
   }
   if (!areas.some((area) => area.status === 'active')) throw new Error('Mindestens ein Bereich muss aktiv sein.')

@@ -1,3 +1,4 @@
+import { MAX_STOCK_MEASUREMENTS } from './stockHistory'
 import type { AppData, CleaningSession, RemainingStock } from '../types'
 
 export function validateRemaining(input: Record<string, unknown>, previous: RemainingStock = {}): RemainingStock {
@@ -21,7 +22,7 @@ export function syncSessionStock(data: AppData, session: CleaningSession) {
   const stock = (area.stock ?? []).filter((item) => item.sessionId !== session.id)
   if (session.remaining_count != null) stock.push({ ...base, value: session.remaining_count, unit: 'count' })
   if (session.remaining_storage != null) stock.push({ ...base, ...session.remaining_storage })
-  area.stock = stock.sort((a, b) => (a.recordedAt ?? a.date).localeCompare(b.recordedAt ?? b.date)).slice(-100)
+  area.stock = stock.sort((a, b) => (a.recordedAt ?? a.date).localeCompare(b.recordedAt ?? b.date)).slice(-MAX_STOCK_MEASUREMENTS)
 }
 
 /** Vorherige Sitzung mit einem erfassten Wert derselben Art; fehlende Werte sind keine Null. */

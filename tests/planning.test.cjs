@@ -75,7 +75,7 @@ test('Einstellungen erhalten Messverlauf, verwerfen ungültige Werte und begrenz
   const a = area([100, 110])
   a.stock.push({ date: 'bad', value: -1, unit: 'TB' })
   assert.equal(sanitizeSettings(settings([a])).areas[0].stock.length, 2)
-  assert.equal(sanitizeSettings(settings([area([], { stock: Array.from({ length: 150 }, () => ({ date: '2026-11-01', value: 0, unit: 'MB' })) })])).areas[0].stock.length, 100)
+  assert.equal(sanitizeSettings(settings([area([], { stock: Array.from({ length: 150 }, () => ({ date: '2026-11-01', value: 0, unit: 'MB' })) })])).areas[0].stock.length, 150)
   assert.equal(sanitizeSettings(settings([area([], { stock: undefined, adaptive: undefined })])).areas[0].adaptive, false)
 })
 
@@ -91,7 +91,7 @@ test('Obergrenze bleibt beim Kalenderabgleich mitten in derselben Woche stabil',
 test('API validiert Bestände und korrigiert denselben Tag ohne Verlust anderer Rubriken', async () => {
   const Module = require('node:module')
   const original = Module._load
-  let current = { settings: settings([area([100]), area([], { id: 'photos' })]) }
+  let current = { settings: settings([area([100]), area([], { id: 'photos' })]), sessions: [], progress: [] }
   Module._load = function(request, ...args) {
     if (request === '@netlify/identity') return { getUser: async () => ({ id: 'test-user', email: 'test@example.com' }), verifyRequestOrigin: () => {} }
     if (request === './_shared/store') return { updateUserData: async (id, change) => { assert.equal(id, 'test-user'); return change(current) } }
@@ -123,6 +123,12 @@ test('API validiert Bestände und korrigiert denselben Tag ohne Verlust anderer 
   assert.equal((await send('save_settings',{settings:stale})).status,200)
   assert.equal(current.settings.deviceStorage.phone.usedGB,64)
   assert.equal(current.settings.deviceStorage.tablet.usedGB,96)
+  assert.equal((await send('delete_session',{sessionId:'not-owned'})).status,404)
+  const key = require('../src/lib/stockHistory.ts').stockKey(current.settings.areas[0].stock.at(-1))
+  assert.equal((await send('delete_stock',{areaId:'not-owned',key})).status,404)
+  assert.equal((await send('delete_stock',{areaId:'documents',key})).status,200)
+  assert.equal((await send('delete_stock',{areaId:'documents',key})).status,404)
+  assert.equal(current.settings.areas[0].stock.length,1)
 })
 
 
@@ -252,4 +258,78 @@ test('Alarm behandelt fehlendes Audio und abgelehnte Browserfreigaben ohne Abstu
   assert.equal(await blocked.prepare(),false)
   assert.equal(await blocked.ring(),false)
   blocked.dispose()
+})
+
+test('Sitzung löschen entfernt ihre Messpunkte und setzt nur beim neuesten Eintrag den Stand zurück', () => {
+  const { deleteSession } = require('../src/lib/deleteEntries.ts')
+  const { syncSessionStock } = require('../src/lib/sessionStock.ts')
+  const first={id:'a',user_id:'u',area_id:'documents',finished_at:'2025-01-01T10:00:00Z',progress_type:'month',progress_value:'2024-01',remaining_count:100,note:'früher'}
+  const latest={...first,id:'b',finished_at:'2025-02-01T10:00:00Z',progress_value:'2024-02',remaining_count:200,note:'später'}
+  const other={...first,id:'c',area_id:'photos'}
+  const a=area([], {id:'documents'})
+  const photo=area([], {id:'photos'})
+  const make=()=>{ const data={settings:settings([{...a,stock:[]},{...photo,stock:[]}]),sessions:structuredClone([first,latest,other]),progress:[{id:'p',area_id:'documents',progress_value:'2024-02',updated_at:latest.finished_at},{id:'q',area_id:'photos',progress_value:'2024-01'}]};data.sessions.forEach((s)=>syncSessionStock(data,s));return data }
+  const data=make()
+  deleteSession(data,'b')
+  assert.equal(data.sessions.length,2)
+  assert.equal(data.settings.areas[0].stock.length,1)
+  assert.equal(data.settings.areas[1].stock.length,1)
+  assert.equal(data.progress.find((p)=>p.area_id==='documents').progress_value,'2024-01')
+  assert.equal(data.progress.find((p)=>p.area_id==='documents').updated_at,first.finished_at)
+  assert.equal(data.progress.find((p)=>p.area_id==='documents').note,'früher')
+  assert.equal(weeklyDemand(data.settings.areas[0]),0)
+  deleteSession(data,'a')
+  assert.equal(data.progress.some((p)=>p.area_id==='documents'),false)
+  assert.equal(data.settings.areas[0].stock.length,0)
+  assert.equal(data.sessions[0].id,'c')
+  const older=make();deleteSession(older,'a')
+  assert.equal(older.progress.find((p)=>p.area_id==='documents').progress_value,'2024-02')
+  const snapshot=JSON.stringify(older)
+  assert.throws(()=>deleteSession(older,'missing'))
+  assert.equal(JSON.stringify(older),snapshot)
+})
+
+test('Ein Messwert lässt sich ohne Sitzung oder andere Messart löschen und wird beim Bearbeiten nicht wiederhergestellt', () => {
+  const { deleteStockMeasurement } = require('../src/lib/deleteEntries.ts')
+  const { stockKey } = require('../src/lib/stockHistory.ts')
+  const { syncSessionStock } = require('../src/lib/sessionStock.ts')
+  const session={id:'s',area_id:'documents',finished_at:'2025-01-01T10:00:00Z',remaining_count:100,remaining_storage:{value:2,unit:'GB'}}
+  const a=area([])
+  const data={settings:settings([a]),sessions:[session],progress:[]}
+  syncSessionStock(data,session)
+  const count=a.stock.find((m)=>m.unit==='count')
+  const key=stockKey(count)
+  const before=JSON.stringify(data)
+  assert.throws(()=>deleteStockMeasurement(data,'wrong-area',key))
+  assert.equal(JSON.stringify(data),before)
+  deleteStockMeasurement(data,'documents',key)
+  assert.equal(session.remaining_count,null)
+  assert.equal(data.sessions.length,1)
+  assert.equal(a.stock[0].unit,'GB')
+  syncSessionStock(data,session)
+  assert.equal(a.stock.length,1)
+  assert.throws(()=>deleteStockMeasurement(data,'documents',key))
+  const manual={date:'2025-02-01',unit:'count',value:10}
+  a.stock.push(manual)
+  deleteStockMeasurement(data,'documents',stockKey(manual))
+  assert.equal(a.stock.length,1)
+  const staleKey=stockKey(a.stock[0]);a.stock[0].value=3
+  assert.throws(()=>deleteStockMeasurement(data,'documents',staleKey))
+})
+
+test('Verlauf filtert Zeiträume, trennt Anzahl und Speicher und normalisiert MB/GB über Jahre', () => {
+  const { stockSeries } = require('../src/lib/stockHistory.ts')
+  const a=area([], {stock:[
+    {date:'2026-11-01',unit:'count',value:120},
+    {date:'2024-01-01',unit:'count',value:300},
+    {date:'2026-11-01',unit:'MB',value:500},
+    {date:'2025-01-01',unit:'GB',value:2},
+    {date:'2026-12-01',unit:'count',value:0},
+  ]})
+  const now=Date.parse('2026-12-08T12:00:00Z')
+  assert.deepEqual(stockSeries(a,'count',0,now).map((p)=>p.value),[300,120,0])
+  assert.deepEqual(stockSeries(a,'count',3,now).map((p)=>p.value),[120,0])
+  assert.deepEqual(stockSeries(a,'storage',0,now).map((p)=>p.value),[2,0.5])
+  assert.deepEqual(stockSeries(a,'storage',12,now).map((p)=>p.value),[0.5])
+  assert.deepEqual(stockSeries(area([]),'count'),[])
 })

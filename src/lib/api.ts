@@ -140,3 +140,11 @@ export async function updateCleaningSession(session: CleaningSession) {
     note: session.note ?? '',
   })
 }
+
+export async function deleteCleaningSession(sessionId: string) {
+  return post<{ sessionId: string; progress: Progress[]; settings: UserSettings | null }>('delete_session', { sessionId })
+}
+
+export async function deleteStockEntry(areaId: string, key: string) {
+  return post<{ session: CleaningSession | null; settings: UserSettings | null }>('delete_stock', { areaId, key })
+}

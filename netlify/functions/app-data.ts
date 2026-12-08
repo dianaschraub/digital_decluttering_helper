@@ -1,6 +1,8 @@
 import { admin, getUser, verifyRequestOrigin } from '@netlify/identity'
 import type { User } from '@netlify/identity'
 import type { Context } from '@netlify/functions'
+import { deleteSession, deleteStockMeasurement } from '../../src/lib/deleteEntries'
+import { MAX_STOCK_MEASUREMENTS, stockKey } from '../../src/lib/stockHistory'
 import { storageUsage } from '../../src/lib/deviceStorage'
 import { syncSessionStock, validateRemaining } from '../../src/lib/sessionStock'
 import { editSession } from '../../src/lib/sessionEditing'
@@ -163,6 +165,26 @@ export default async (request: Request, _context: Context) => {
       return json({ settings: saved })
     }
 
+    if (action === 'delete_session') {
+      const sessionId = requireText(payload.sessionId, 'Sitzung', 80)
+      const result = await updateUserData(userId, (data) => {
+        if (!data.sessions.some((session) => session.id === sessionId)) throw new HttpError(404, 'Diese Sitzung wurde nicht gefunden.')
+        return deleteSession(data, sessionId)
+      })
+      return json(result)
+    }
+
+    if (action === 'delete_stock') {
+      const areaId = requireText(payload.areaId, 'Bereich', 48)
+      const key = requireText(payload.key, 'Messwert', 500)
+      const result = await updateUserData(userId, (data) => {
+        const area = data.settings?.areas.find((item) => item.id === areaId)
+        if (!area?.stock?.some((item) => stockKey(item) === key)) throw new HttpError(404, 'Dieser Messwert wurde geändert oder bereits gelöscht. Bitte lade die Ansicht neu.')
+        return deleteStockMeasurement(data, areaId, key)
+      })
+      return json(result)
+    }
+
     if (action === 'record_device_storage') {
       const device = payload.device
       if (device !== 'phone' && device !== 'tablet') throw new HttpError(400, 'Ungültiges Gerät.')
@@ -195,7 +217,7 @@ export default async (request: Request, _context: Context) => {
         const measurement = { date, value, unit: unit as 'count' | 'MB' | 'GB' }
         // Pro Tag und Messart nur ein Wert; Korrekturen zählen nicht als erneutes Wachstum.
         area.stock = [...(area.stock ?? []).filter((item) => item.sessionId || item.date !== date || (item.unit === 'count') !== (unit === 'count')), measurement]
-          .sort((a, b) => a.date.localeCompare(b.date)).slice(-100)
+          .sort((a, b) => a.date.localeCompare(b.date)).slice(-MAX_STOCK_MEASUREMENTS)
         area.adaptive = payload.adaptive as boolean
         area.stockGoal = payload.stockGoal === undefined ? (area.stockGoal ?? 'maintain') : payload.stockGoal as 'maintain' | 'reduce'
         return data.settings

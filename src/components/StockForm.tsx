@@ -1,11 +1,12 @@
 import { useState } from 'react'
 import type { Area, StockUnit } from '../types'
 import { recordStock } from '../lib/api'
+import { stockKey } from '../lib/stockHistory'
 import { stockCountLabel, stockTrend, weeklyDemand } from '../lib/stock'
 import { todayIso } from '../lib/dates'
 import type { UserSettings } from '../types'
 
-export function StockForm({ area, onSaved }: { area: Area; onSaved: (settings: UserSettings) => void }) {
+export function StockForm({ area, onSaved, onDelete }: { area: Area; onSaved: (settings: UserSettings) => void; onDelete: (areaId: string, key: string) => Promise<void> }) {
   const [value, setValue] = useState('')
   const [unit, setUnit] = useState<StockUnit>(area.stock?.at(-1)?.unit ?? 'count')
   const [date, setDate] = useState(todayIso())
@@ -41,6 +42,15 @@ export function StockForm({ area, onSaved }: { area: Area; onSaved: (settings: U
     {area.adaptive && demand > 0 && <p className="hint-box">Erhöhter Bedarf: {demand} Einheiten/Woche für diesen Bereich, verteilt innerhalb der gemeinsamen Obergrenze.</p>}
     <button className="button secondary" disabled={busy}>{busy ? 'Speichert …' : 'Bestand speichern'}</button>
     {message && <p role="status">{message}</p>}
-    {!!area.stock?.length && <details><summary>Messverlauf ({area.stock.length})</summary><ul>{[...area.stock].reverse().map((item, index) => <li key={`${item.sessionId ?? item.date}-${item.unit}-${index}`}>{item.date}: {item.value.toLocaleString('de-DE')} {item.unit === 'count' ? stockCountLabel(area) : item.unit}</li>)}</ul></details>}
+    {!!area.stock?.length && <details><summary>Messverlauf ({area.stock.length}) · Einträge löschen</summary><ul className="stock-entry-list">{[...area.stock].reverse().map((item, index) => <li key={`${stockKey(item)}-${index}`}>
+      <span>{item.date}{item.recordedAt ? ` · ${new Date(item.recordedAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}` : ''}: <strong>{item.value.toLocaleString('de-DE')} {item.unit === 'count' ? stockCountLabel(area) : item.unit}</strong></span>
+      <button type="button" className="button ghost" disabled={busy} aria-label={`Messwert ${item.value} ${item.unit} vom ${item.date} löschen`} onClick={async () => {
+        if (!window.confirm(`Diesen Messwert für ${area.title} (${area.subtitle}) löschen? Er wird auch aus der Grafik und der Terminberechnung entfernt. Die Sitzung und andere Messwerte bleiben erhalten.`)) return
+        setBusy(true); setMessage('')
+        try { await onDelete(area.id, stockKey(item)); setMessage('Messwert gelöscht. Verlauf und Terminplanung wurden aktualisiert.') }
+        catch (error) { setMessage(error instanceof Error ? error.message : 'Löschen fehlgeschlagen.') }
+        finally { setBusy(false) }
+      }}>Messwert löschen</button>
+    </li>)}</ul></details>}
   </form>
 }

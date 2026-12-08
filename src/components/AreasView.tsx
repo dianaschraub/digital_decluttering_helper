@@ -1,3 +1,4 @@
+import { StockHistoryDetails } from './StockHistoryChart'
 import { DeviceStorageOverview } from './DeviceStorageOverview'
 import { latestStockByKind, stockCountLabel } from '../lib/stock'
 import { StockForm } from './StockForm'
@@ -8,7 +9,7 @@ import { areaPoint, backlogDays, formatBacklog, formatProgress, nextProgressLabe
 import type { Progress, UserSettings } from '../types'
 import { AreaSign, BacklogBar } from './ui'
 
-export function AreasView({ progress, selectedAreaId, onChoose, onSettings, onStockSaved }: { progress: Progress[]; selectedAreaId: string; onChoose: (id: string) => void; onSettings: () => void; onStockSaved: (settings: UserSettings) => void }) {
+export function AreasView({ progress, selectedAreaId, onChoose, onSettings, onStockSaved, onStockDeleted }: { progress: Progress[]; selectedAreaId: string; onChoose: (id: string) => void; onSettings: () => void; onStockSaved: (settings: UserSettings) => void; onStockDeleted: (areaId: string, key: string) => Promise<void> }) {
   const { activeAreas } = useSettings()
   const groups = [...new Set(activeAreas.map((area) => area.group))]
   return (
@@ -40,7 +41,7 @@ export function AreasView({ progress, selectedAreaId, onChoose, onSettings, onSt
                     <BacklogBar days={backlog} intervalDays={area.intervalDays} />
                     <span className="area-progress-detail">{stored ? <>bis <strong>{formatProgress(stored.progress_type, stored.progress_value)}</strong></> : nextProgressLabel('month', '', area.startMonth)}</span>
                   </span>
-                </button><details className="stock-details"><summary>Bestand & automatische Termine</summary><StockForm area={area} onSaved={onStockSaved} /></details></div>
+                </button><details className="stock-details"><summary>Bestand & automatische Termine</summary><StockForm area={area} onSaved={onStockSaved} onDelete={onStockDeleted} /></details><StockHistoryDetails area={area} /></div>
               )
             })}
           </div>

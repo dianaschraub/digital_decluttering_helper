@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { CircleAlert, Cloud, History, LayoutGrid, ListChecks, LoaderCircle, Settings, Timer } from 'lucide-react'
 import { TimerAlarm } from '../lib/timerAlarm'
 import { MEMOS, suggestArea } from '../data'
-import { createTask, completeTask, deleteAccount, deleteTask, fetchCalendarToken, finishCleaningSession, loadAppData, openAttachment, saveSettings, saveWeeklyCheck, updateCleaningSession } from '../lib/api'
+import { createTask, completeTask, deleteAccount, deleteTask, fetchCalendarToken, finishCleaningSession, loadAppData, openAttachment, saveSettings, saveWeeklyCheck, updateCleaningSession, deleteCleaningSession, deleteStockEntry } from '../lib/api'
 import { logout } from '../lib/auth'
 import { openCleaningCalendar, openTaskCalendar } from '../lib/calendar'
 import { areaPoint, convertProgressValue, coveredPeriod, formatProgress, progressBoundary, todayIso } from '../lib/dates'
@@ -336,7 +336,11 @@ function Workspace({ initial, email, settings, onSettingsSaved }: {
           onAttention={() => setView(dueTasks.length > 0 ? 'tasks' : 'history')}
         />}
 
-        {view === 'areas' && <AreasView progress={progress} selectedAreaId={selectedArea.id} onChoose={chooseArea} onSettings={() => setView('settings')} onStockSaved={onSettingsSaved} />}
+        {view === 'areas' && <AreasView progress={progress} selectedAreaId={selectedArea.id} onChoose={chooseArea} onSettings={() => setView('settings')} onStockSaved={onSettingsSaved} onStockDeleted={async (areaId, key) => {
+          const result = await deleteStockEntry(areaId, key)
+          if (result.settings) onSettingsSaved(result.settings)
+          if (result.session) setSessions((items) => items.map((item) => item.id === result.session!.id ? result.session! : item))
+        }} />}
 
         {view === 'tasks' && <TasksView
           openTasks={openTasks}
@@ -358,6 +362,13 @@ function Workspace({ initial, email, settings, onSettingsSaved }: {
           busy={busy}
           onWeeklyNote={setWeeklyNote}
           onWeeklyDone={finishWeeklyCheck}
+          onDelete={async (item) => {
+            const result = await deleteCleaningSession(item.id)
+            setSessions((items) => items.filter((entry) => entry.id !== result.sessionId))
+            setProgress(result.progress)
+            if (result.settings) onSettingsSaved(result.settings)
+            setNotice('Sitzung und zugehörige Messwerte gelöscht.')
+          }}
           onEdit={async (edited) => {
             const result = await updateCleaningSession(edited)
             setSessions((items) => items.map((item) => item.id === result.session.id ? result.session : item))

@@ -1,4 +1,4 @@
-import { Check, Download, Pencil } from 'lucide-react'
+import { Check, Download, Pencil, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { remainingChanges } from '../lib/sessionStock'
 import { stockCountLabel } from '../lib/stock'
@@ -18,10 +18,13 @@ export function HistoryView(props: {
   busy: boolean
   onWeeklyNote: (value: string) => void
   onWeeklyDone: () => void
+  onDelete: (session: CleaningSession) => Promise<void>
   onEdit: (session: CleaningSession) => Promise<void>
   onExport: () => void
 }) {
   const { activeAreas, findArea } = useSettings()
+  const [deleting, setDeleting] = useState(false)
+  const [deleteError, setDeleteError] = useState('')
   const [editing, setEditing] = useState<CleaningSession | null>(null)
   const startedAreas = activeAreas.filter((area) => props.progress.some((item) => item.area_id === area.id)).length
   const totalMinutes = props.sessions.reduce((sum, session) => sum + session.duration_minutes, 0)
@@ -48,6 +51,7 @@ export function HistoryView(props: {
       </section>
 
       {editing && <SessionEditor countLabel={findArea(editing.area_id) ? stockCountLabel(findArea(editing.area_id)!) : 'Objekte'} session={editing} onClose={() => setEditing(null)} onSave={props.onEdit} />}
+      {deleteError && <p role="alert">{deleteError}</p>}
       <div className="history-list">
         <h2>Letzte Cleaning-Einheiten</h2>
         {props.sessions.length === 0 && <p className="muted">Noch keine Einheit gespeichert.</p>}
@@ -67,11 +71,18 @@ export function HistoryView(props: {
                 {session.note && <p style={{ whiteSpace: 'pre-wrap' }}>{session.note}</p>}
               </div>
               <div className="history-counts">
-                <button type="button" className="button ghost" disabled={props.busy} onClick={() => {
+                <button type="button" className="button ghost" disabled={props.busy || deleting} onClick={() => {
                   const latest = props.sessions.filter((item) => item.area_id === session.area_id).reduce((best, item) => item.finished_at > best.finished_at ? item : best)
                   const note = session.note ?? (latest.id === session.id ? props.progress.find((item) => item.area_id === session.area_id)?.note : '') ?? ''
                   setEditing({ ...session, note })
                 }} aria-label={`Sitzung vom ${formatDate(session.finished_at, true)} bearbeiten`}><Pencil size={15} /> Bearbeiten</button>
+                <button type="button" className="button ghost" disabled={props.busy || deleting} aria-label={`Sitzung vom ${formatDate(session.finished_at, true)} löschen`} onClick={async () => {
+                  if (!window.confirm(`Diese Sitzung für ${area?.title ?? session.area_id} (${area?.subtitle ?? ''}) komplett löschen? Zugehörige Messwerte werden ebenfalls entfernt; der Bearbeitungsstand wird gegebenenfalls zurückgesetzt.`)) return
+                  setDeleting(true); setDeleteError('')
+                  try { await props.onDelete(session) }
+                  catch (error) { setDeleteError(error instanceof Error ? error.message : 'Die Sitzung konnte nicht gelöscht werden.') }
+                  finally { setDeleting(false) }
+                }}><Trash2 size={15} /> Löschen</button>
                 {period && period.days > 0 && <span className="covered">{period.amount}</span>}
               </div>
             </article>
